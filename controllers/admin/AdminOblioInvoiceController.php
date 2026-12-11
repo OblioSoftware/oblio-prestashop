@@ -17,11 +17,20 @@ class AdminOblioInvoiceController extends ModuleAdminController
     {
         $id_order = (int) Tools::getValue('id_order');
         $order = new Order($id_order);
-        $delete = in_array(Tools::getValue('delete-doc'), ['invoice', 'proforma'], true);
+        $deleteType = Tools::getValue('delete-doc');
+        $delete = in_array($deleteType, ['invoice', 'proforma'], true);
         $view = !$delete && (bool) Tools::getValue('redirect');
         if (!$id_order || !$this->module->canAccessInvoiceOrder($order, !$view)) {
-            http_response_code(403);
-            echo json_encode(['error' => 'Acces interzis.', 'type' => 'error', 'message' => 'Acces interzis.']);
+            $this->module->rejectAdminRequest(403, 'Acces interzis.');
+            return;
+        }
+        if (!$view && $_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->module->rejectAdminRequest(405, 'Operatiunea necesita POST.');
+            return;
+        }
+        $docType = $delete ? $deleteType : Tools::getValue('oblio_doc_type', 'invoice');
+        if (($deleteType !== false && !$delete) || !in_array($docType, ['invoice', 'proforma'], true)) {
+            $this->module->rejectAdminRequest(400, 'Tip de document invalid.');
             return;
         }
         $options = [
@@ -34,7 +43,7 @@ class AdminOblioInvoiceController extends ModuleAdminController
             'seles_agent'           => Tools::getValue('oblio_seles_agent', null),
             'mentions'              => Tools::getValue('oblio_mentions', null),
             'collect'               => Tools::getValue('collect', null),
-            'docType'               => Tools::getValue('oblio_doc_type', 'invoice'),
+            'docType'               => $docType,
         ];
         if ($delete) {
             $result = $this->module->deleteDoc($order, $options);

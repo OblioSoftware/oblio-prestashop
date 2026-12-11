@@ -26,32 +26,13 @@ class AdminOblioDataController extends ModuleAdminController
 		$this->context->smarty->assign(array(
 			'btnName'       => 'Sincronizare',
 			'cron_minute'   => $minute,
+			'oblio_data_url' => $this->module->getAdminActionLink('AdminOblioData'),
 		));
 		$this->setTemplate('view.tpl');
     }
     
     public function displayAjax()
     {
-        $type = Tools::getValue('type');
-        switch ($type) {
-            case 'series_name':
-            case 'workstation':
-            case 'management':
-                echo $this->module->ajaxHandler([
-                    'type' => $type,
-                    'cui'  => Tools::getValue('cui'),
-                    'name' => Tools::getValue('name')
-                ]);
-                break;
-            case 'generate_reference':
-                echo $this->module->regerateReferenceIfNeeded();
-                break;
-            case 'export':
-                $this->module->exportProducts();
-                break;
-            default:
-                $total = $this->module->syncStock($error);
-                echo json_encode([$total, $error]);
-        }
+        $this->module->handleAdminDataRequest();
     }
 }
