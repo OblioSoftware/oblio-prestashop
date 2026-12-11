@@ -1,5 +1,5 @@
 
-<div id="oblio_message"></div>
+<div id="oblio_message" data-ajax-url="{$link->getAdminLink('AdminOblioData')|escape:'html':'UTF-8'}&amp;action=ajax&amp;ajax=true"></div>
 
 <div class="panel">
     <div class="panel-heading">Sincronizare manuala</div>
@@ -29,7 +29,7 @@
 
 <div class="panel">
     <div class="panel-heading">Export stoc initial csv</div>
-    <a id="oblio_export" class="btn btn-default" href="{$link->getAdminLink('AdminOblioData')}&amp;action=ajax&amp;ajax=true&amp;type=export">
+    <a id="oblio_export" class="btn btn-default" href="{$link->getAdminLink('AdminOblioData')|escape:'html':'UTF-8'}&amp;action=ajax&amp;ajax=true&amp;type=export">
       <i class="icon-file"></i>
       Export
     </a>
@@ -37,9 +37,9 @@
 
 <script type="text/javascript">
 "use strict";
-var ajaxLink = "{$link->getAdminLink('AdminOblioData')}&action=ajax&ajax=true";
 {literal}
 $(document).ready(function() {
+    var ajaxLink = $('#oblio_message').attr('data-ajax-url');
     $('#oblio_update_stock').click(function(e) {
         var self = $(this);
         self.find('i').attr('class', 'icon-circle-o-notch icon-spin');
@@ -77,12 +77,11 @@ $(document).ready(function() {
     });
     
     function addMessage(message, type) {
-        var response = $('#oblio_message'), html = '';
-        html = '<div class="alert alert-' + type + ' alert-dismissible" role="alert">\
-          <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>\
-          ' + message + '\
-        </div>';
-        response.html(html);
+        var alert = $('<div class="alert alert-dismissible" role="alert"></div>')
+            .addClass('alert-' + type)
+            .append('<button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>')
+            .append(document.createTextNode(message));
+        $('#oblio_message').empty().append(alert);
     }
 });
 {/literal}

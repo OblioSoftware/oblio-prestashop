@@ -10,13 +10,13 @@
         <label class="control-label col-lg-3">{$oblio_option.label}</label>
         <div class="col-lg-9">
         {if $oblio_option.type == 'text'}
-          <input type="text" name="{$oblio_option.name}" id="{$oblio_option.name}" value="{$oblio_option.value}" class="oblio-option form-control" size="20">
+          <input type="text" name="{$oblio_option.name}" id="{$oblio_option.name}" value="{$oblio_option.value|escape:'html':'UTF-8'}" class="oblio-option form-control" size="20">
         {elseif $oblio_option.type == 'textarea'}
-          <textarea name="{$oblio_option.name}" id="{$oblio_option.name}" class="textarea-autosize form-control oblio-option" style="overflow: hidden; overflow-wrap: break-word; resize: none; height: 65px;">{$oblio_option.value}</textarea>
+          <textarea name="{$oblio_option.name}" id="{$oblio_option.name}" class="textarea-autosize form-control oblio-option" style="overflow: hidden; overflow-wrap: break-word; resize: none; height: 65px;">{$oblio_option.value|escape:'html':'UTF-8'}</textarea>
         {elseif $oblio_option.type == 'select'}
         <select name="{$oblio_option.name}" id="{$oblio_option.name}" class="textarea-autosize form-control oblio-option{if isset($oblio_option.class)} {$oblio_option.class}{/if}">
         {foreach $oblio_option.options.query as $option}
-          <option value="{$option[$oblio_option.options.id]}"{if $option[$oblio_option.options.id] == $oblio_option.value} selected="selected"{/if}>{$option[$oblio_option.options.name]}</option>
+          <option value="{$option[$oblio_option.options.id]|escape:'html':'UTF-8'}"{if $option[$oblio_option.options.id] == $oblio_option.value} selected="selected"{/if}>{$option[$oblio_option.options.name]|escape:'html':'UTF-8'}</option>
         {/foreach}
         </select>
         {/if}

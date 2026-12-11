@@ -312,6 +312,7 @@ class Oblio extends Module
             )
         );
         
+        $stockCompanies = [];
         if ($helper->fields_value['oblio_api_email'] && $helper->fields_value['oblio_api_secret']) {
             require_once 'classes/OblioApi.php';
             require_once 'classes/OblioApiPrestashopAccessTokenHandler.php';
@@ -328,13 +329,15 @@ class Oblio extends Module
                     $companies  = [];
                     foreach ($response['data'] as $key=>$company) {
                         $companies[$key] = [
-                            'cif'     => $company['cif'] . '" data-use-stock="' . $company['useStock'], // ¯\_(ツ)_/¯
+                            'cif'     => $company['cif'],
                             'company' => $company['company'],
                         ];
+                        if ((int) $company['useStock'] === 1) {
+                            $stockCompanies[] = (string) $company['cif'];
+                        }
                         if ($company['cif'] === $helper->fields_value['oblio_company_cui']) {
                             $cui        = $company['cif'];
                             $useStock   = $company['useStock'];
-                            $helper->fields_value['oblio_company_cui'] = $companies[$key]['cif'];
                         }
                     }
                     $fields = array(
@@ -437,6 +440,22 @@ class Oblio extends Module
                         //'required' => true
                     );
                     
+                    // Legacy HelperForm prints option IDs and labels as HTML.
+                    foreach ($fields as &$field) {
+                        $id = $field['options']['id'];
+                        $label = $field['options']['name'];
+                        foreach ($field['options']['query'] as &$option) {
+                            $option[$id] = htmlspecialchars((string) $option[$id], ENT_QUOTES, 'UTF-8');
+                            if ($label !== $id) {
+                                $option[$label] = htmlspecialchars((string) $option[$label], ENT_QUOTES, 'UTF-8');
+                            }
+                        }
+                        unset($option);
+                        $name = $field['name'];
+                        $helper->fields_value[$name] = htmlspecialchars((string) $helper->fields_value[$name], ENT_QUOTES, 'UTF-8');
+                    }
+                    unset($field);
+
                     $fields_form[1]['form'] = array(
                         'legend' => array(
                             'title' => $this->l('Setari Oblio'),
@@ -659,12 +678,12 @@ class Oblio extends Module
             }
         }
         
-        $getAjaxLink = function() {
-            return sprintf('<script> var ajaxurl = "%s&action=ajax"; </script>',
-                $this->context->link->getAdminLink('AdminOblioData'));
-        };
+        $jsonFlags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
+        $script = sprintf('<script>var ajaxurl = %s; var oblioStockCompanies = %s;</script>',
+            json_encode($this->context->link->getAdminLink('AdminOblioData') . '&action=ajax', $jsonFlags),
+            json_encode($stockCompanies, $jsonFlags));
 
-        return $getAjaxLink() . $helper->generateForm($fields_form);
+        return $script . $helper->generateForm($fields_form);
     }
     
     public function getContent()
@@ -1104,7 +1123,7 @@ class Oblio extends Module
                 $api->setCif($cui);
 
                 $result = $api->get($options['docType'], $row['invoice_series'], $row['invoice_number']);
-                return $result['data'];
+                return $this->invoiceResponse($result['data']);
             } catch (Exception $e) {
                 if (!$allowCreation) {
                     return ['error' => 'Documentul Oblio nu a putut fi deschis.'];
@@ -1344,7 +1363,7 @@ class Oblio extends Module
                 $options['docType'] . '_series' => $result['data']['seriesName'],
                 $options['docType'] . '_number' => $result['data']['number'],
             ]);
-            return $result['data'];
+            return $this->invoiceResponse($result['data']);
         } catch (Exception $e) {
             return array(
                 'error' => $e->getMessage()
@@ -1352,6 +1371,17 @@ class Oblio extends Module
         }
     }
     
+    private function invoiceResponse($data)
+    {
+        if (isset($data['link']) && (!is_string($data['link'])
+            || !filter_var($data['link'], FILTER_VALIDATE_URL)
+            || !in_array(strtolower(parse_url($data['link'], PHP_URL_SCHEME)), ['http', 'https'], true))) {
+            return ['error' => 'Linkul documentului Oblio este invalid.'];
+        }
+
+        return $data;
+    }
+
     public function updateNumbers($id_order, $options = [])
     {
         $invoice = [];
@@ -1517,7 +1547,8 @@ class Oblio extends Module
     
     public function displayErrorApi($message)
     {
-        echo sprintf('<div style="border:1px solid #800000;font-size:9pt;font-family:monospace;color:#800000;padding:1em;margin:8px;background:#eadddd">%s</div>', $message);
+        echo sprintf('<div style="border:1px solid #800000;font-size:9pt;font-family:monospace;color:#800000;padding:1em;margin:8px;background:#eadddd">%s</div>',
+            htmlspecialchars((string) $message, ENT_QUOTES, 'UTF-8'));
     }
     
     public function ajaxHandler($options)
