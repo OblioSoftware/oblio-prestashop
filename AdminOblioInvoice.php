@@ -11,8 +11,13 @@ class AdminOblioInvoice extends ModuleAdminController
     public function displayAjax()
     {
         $id_order = (int) Tools::getValue('id_order');
-        if (!$id_order) {
-            die;
+        $order = new Order($id_order);
+        $delete = in_array(Tools::getValue('delete-doc'), ['invoice', 'proforma'], true);
+        $view = !$delete && (bool) Tools::getValue('redirect');
+        if (!$id_order || !$this->module->canAccessInvoiceOrder($order, !$view)) {
+            http_response_code(403);
+            echo json_encode(['error' => 'Acces interzis.', 'type' => 'error', 'message' => 'Acces interzis.']);
+            return;
         }
         $options = [
             'useStock'              => (int) Tools::getValue('useStock'),
@@ -26,22 +31,18 @@ class AdminOblioInvoice extends ModuleAdminController
             'collect'               => Tools::getValue('collect', null),
             'docType'               => Tools::getValue('oblio_doc_type', 'invoice'),
         ];
-        $order = new Order($id_order);
-        switch (Tools::getValue('delete-doc')) {
-            case 'proforma':
-            case 'invoice':
-                $result = $this->module->deleteDoc($order, $options);
-                break;
-            default:
-                $result = $this->module->generateInvoice($order, $options);
-                if (Tools::getValue('redirect')) {
-                    if (isset($result['link'])) {
-                        Tools::redirect($result['link']);
-                    } else if ($result['error']) {
-                        $this->module->displayErrorApi($result['error']);
-                    }
-                    die;
+        if ($delete) {
+            $result = $this->module->deleteDoc($order, $options);
+        } else {
+            $result = $this->module->generateInvoice($order, $options, !$view);
+            if ($view) {
+                if (isset($result['link'])) {
+                    Tools::redirect($result['link']);
+                } elseif (!empty($result['error'])) {
+                    $this->module->displayErrorApi($result['error']);
                 }
+                return;
+            }
         }
         echo json_encode($result);
     }

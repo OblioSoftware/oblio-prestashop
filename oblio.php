@@ -991,7 +991,22 @@ class Oblio extends Module
         }
     }
     
-    public function generateInvoice($order, $options = [])
+    public function canAccessInvoiceOrder($order, $edit)
+    {
+        $employee = $this->context->employee;
+        if (!Validate::isLoadedObject($order) || !$employee || !$employee->isLoggedBack()) {
+            return false;
+        }
+
+        $access = Profile::getProfileAccess((int) $employee->id_profile, (int) Tab::getIdFromClassName('AdminOrders'));
+        if (empty($access['view']) || ($edit && empty($access['edit']))) {
+            return false;
+        }
+
+        return $employee->isSuperAdmin() || in_array((int) $order->id_shop, $employee->getAssociatedShops());
+    }
+
+    public function generateInvoice($order, $options = [], $allowCreation = true)
     {
         if (!$order) {
             return array();
@@ -1091,6 +1106,9 @@ class Oblio extends Module
                 $result = $api->get($options['docType'], $row['invoice_series'], $row['invoice_number']);
                 return $result['data'];
             } catch (Exception $e) {
+                if (!$allowCreation) {
+                    return ['error' => 'Documentul Oblio nu a putut fi deschis.'];
+                }
                 // delete old
                 // Db::getInstance()->delete($this->_table_invoice, sprintf('`id_order`=%d', $order->id));
                 $this->updateNumbers($order->id, [
@@ -1098,6 +1116,10 @@ class Oblio extends Module
                     $options['docType'] . '_number' => 0,
                 ]);
             }
+        }
+
+        if (!$allowCreation) {
+            return ['error' => 'Nu exista un document Oblio pentru aceasta comanda.'];
         }
         
         $address  = new Address((int) $order->id_address_invoice);
