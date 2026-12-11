@@ -1436,7 +1436,6 @@ class Oblio extends Module
     
     public function syncStock(&$error = '')
     {
-        global $argc, $argv;
         $cui         = Configuration::get('oblio_company_cui');
         $email       = Configuration::get('oblio_api_email');
         $secret      = Configuration::get('oblio_api_secret');

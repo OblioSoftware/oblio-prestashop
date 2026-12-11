@@ -15,7 +15,7 @@
     <div class="panel-heading">Sincronizare folosind Cron Jobs</div>
     <div class="panel-body">
         <p>Pentru a sincroniza stocul in fiecare ora adaugati comanda urmatoare in Crontab:</p>
-        <pre>{$cron_minute} 	* 	* 	* 	*	php {$smarty.const._PS_ROOT_DIR_}/modules/oblio/cron.php {$secret}</pre>
+        <pre>{$cron_minute} * * * * php "{$smarty.const._PS_ROOT_DIR_|escape:'html':'UTF-8'}/modules/oblio/cron.php"</pre>
     </div>
 </div>
 

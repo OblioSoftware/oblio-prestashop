@@ -19,7 +19,6 @@ class AdminOblioData extends ModuleAdminController
         srand(time());
 		$this->context->smarty->assign(array(
 			'btnName'       => 'Sincronizare',
-			'secret'        => Configuration::get('oblio_api_secret'),
 			'cron_minute'   => $minute,
 		));
 		$this->setTemplate('view.tpl');
