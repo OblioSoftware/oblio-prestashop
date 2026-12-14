@@ -14,6 +14,7 @@ class Oblio extends Module
     
     const INVOICE   = 1;
     const PROFORMA  = 2;
+    const STOCK_PAGE_SIZE = 250;
     
     const PS_OS_NAME = 'PS_OS_OBLIO';
 
@@ -312,6 +313,7 @@ class Oblio extends Module
             )
         );
         
+        $stockCompanies = [];
         if ($helper->fields_value['oblio_api_email'] && $helper->fields_value['oblio_api_secret']) {
             require_once 'classes/OblioApi.php';
             require_once 'classes/OblioApiPrestashopAccessTokenHandler.php';
@@ -328,13 +330,15 @@ class Oblio extends Module
                     $companies  = [];
                     foreach ($response['data'] as $key=>$company) {
                         $companies[$key] = [
-                            'cif'     => $company['cif'] . '" data-use-stock="' . $company['useStock'], // ¯\_(ツ)_/¯
+                            'cif'     => $company['cif'],
                             'company' => $company['company'],
                         ];
+                        if ((int) $company['useStock'] === 1) {
+                            $stockCompanies[] = (string) $company['cif'];
+                        }
                         if ($company['cif'] === $helper->fields_value['oblio_company_cui']) {
                             $cui        = $company['cif'];
                             $useStock   = $company['useStock'];
-                            $helper->fields_value['oblio_company_cui'] = $companies[$key]['cif'];
                         }
                     }
                     $fields = array(
@@ -437,6 +441,22 @@ class Oblio extends Module
                         //'required' => true
                     );
                     
+                    // Legacy HelperForm prints option IDs and labels as HTML.
+                    foreach ($fields as &$field) {
+                        $id = $field['options']['id'];
+                        $label = $field['options']['name'];
+                        foreach ($field['options']['query'] as &$option) {
+                            $option[$id] = htmlspecialchars((string) $option[$id], ENT_QUOTES, 'UTF-8');
+                            if ($label !== $id) {
+                                $option[$label] = htmlspecialchars((string) $option[$label], ENT_QUOTES, 'UTF-8');
+                            }
+                        }
+                        unset($option);
+                        $name = $field['name'];
+                        $helper->fields_value[$name] = htmlspecialchars((string) $helper->fields_value[$name], ENT_QUOTES, 'UTF-8');
+                    }
+                    unset($field);
+
                     $fields_form[1]['form'] = array(
                         'legend' => array(
                             'title' => $this->l('Setari Oblio'),
@@ -659,12 +679,12 @@ class Oblio extends Module
             }
         }
         
-        $getAjaxLink = function() {
-            return sprintf('<script> var ajaxurl = "%s&action=ajax"; </script>',
-                $this->context->link->getAdminLink('AdminOblioData'));
-        };
+        $jsonFlags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
+        $script = sprintf('<script>var ajaxurl = %s; var oblioStockCompanies = %s;</script>',
+            json_encode($this->getAdminActionLink('AdminOblioData') . '&action=ajax', $jsonFlags),
+            json_encode($stockCompanies, $jsonFlags));
 
-        return $getAjaxLink() . $helper->generateForm($fields_form);
+        return $script . $helper->generateForm($fields_form);
     }
     
     public function getContent()
@@ -749,6 +769,7 @@ class Oblio extends Module
         $proforma = $this->getInvoice($data['id_order'], ['docType' => 'proforma']);
         $this->smarty->assign([
             'id_order'      => $data['id_order'],
+            'oblio_invoice_url' => $this->getAdminActionLink('AdminOblioInvoice'),
             '_ps_new_style' => $this->_ps_new_style,
             'oblio'         => [
                 'invoice_series'    => $invoice ? $invoice['invoice_series'] : '',
@@ -914,7 +935,7 @@ class Oblio extends Module
             return;
         }
         
-        $result   = $this->generateInvoice($order);
+        $result   = $this->generateInvoice($order, [], false);
         if (isset($result['link'])) {
             Tools::redirect($result['link']);
         } else if ($result['error']) {
@@ -991,7 +1012,96 @@ class Oblio extends Module
         }
     }
     
-    public function generateInvoice($order, $options = [])
+    public function getAdminActionLink($controller)
+    {
+        $url = parse_url($this->context->link->getAdminLink($controller));
+
+        return $url['path'] . (isset($url['query']) ? '?' . $url['query'] : '');
+    }
+
+    public function rejectAdminRequest($status, $message)
+    {
+        // The PrestaShop 9 legacy bridge wraps buffered output in a new response.
+        if (version_compare(_PS_VERSION_, '9.0.0', '>=')) {
+            $headers = $status === 405 ? ['Allow' => 'POST'] : [];
+            throw new \Symfony\Component\HttpKernel\Exception\HttpException($status, $message, null, $headers);
+        }
+
+        http_response_code($status);
+        if ($status === 405) {
+            header('Allow: POST');
+        }
+        echo json_encode(['error' => $message]);
+    }
+
+    public function handleAdminDataRequest()
+    {
+        $type = Tools::getValue('type');
+        if (in_array($type, ['sync_stock', 'generate_reference'], true)) {
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                $this->rejectAdminRequest(405, 'Operatiunea necesita POST.');
+                return;
+            }
+
+            $employee = $this->context->employee;
+            $access = $employee && $employee->isLoggedBack()
+                ? Profile::getProfileAccess((int) $employee->id_profile, (int) Tab::getIdFromClassName('AdminProducts'))
+                : false;
+            // These bulk operations can affect shared products and stock.
+            if (empty($access['edit']) || (!$employee->isSuperAdmin()
+                && array_diff(Shop::getShops(false, null, true), $employee->getAssociatedShops()))) {
+                $this->rejectAdminRequest(403, 'Acces interzis.');
+                return;
+            }
+        }
+
+        switch ($type) {
+            case 'series_name':
+            case 'workstation':
+            case 'management':
+                echo $this->ajaxHandler([
+                    'type' => $type,
+                    'cui'  => Tools::getValue('cui'),
+                    'name' => Tools::getValue('name'),
+                ]);
+                break;
+            case 'generate_reference':
+                echo $this->regerateReferenceIfNeeded();
+                break;
+            case 'export':
+                $this->exportProducts();
+                break;
+            case 'sync_stock':
+                $offset = filter_var(Tools::getValue('offset', '0'), FILTER_VALIDATE_INT, [
+                    'options' => ['min_range' => 0, 'max_range' => PHP_INT_MAX - self::STOCK_PAGE_SIZE],
+                ]);
+                if ($offset === false || $offset % self::STOCK_PAGE_SIZE !== 0) {
+                    $this->rejectAdminRequest(400, 'Pagina de sincronizare este invalida.');
+                    return;
+                }
+                echo json_encode($this->runStockSync($offset, true));
+                break;
+            default:
+                $this->rejectAdminRequest(400, 'Operatiune necunoscuta.');
+        }
+    }
+
+    public function canAccessInvoiceOrder($order, $edit)
+    {
+        $employee = $this->context->employee;
+        if (!Validate::isLoadedObject($order) || !$employee || !$employee->isLoggedBack()) {
+            return false;
+        }
+
+        $access = Profile::getProfileAccess((int) $employee->id_profile, (int) Tab::getIdFromClassName('AdminOrders'));
+        if (empty($access['view']) || ($edit && empty($access['edit']))) {
+            return false;
+        }
+
+        return $employee->isSuperAdmin() || in_array((int) $order->id_shop, $employee->getAssociatedShops());
+    }
+
+    public function generateInvoice($order, $options = [], $allowCreation = true)
     {
         if (!$order) {
             return array();
@@ -1089,8 +1199,11 @@ class Oblio extends Module
                 $api->setCif($cui);
 
                 $result = $api->get($options['docType'], $row['invoice_series'], $row['invoice_number']);
-                return $result['data'];
+                return $this->invoiceResponse($result['data']);
             } catch (Exception $e) {
+                if (!$allowCreation) {
+                    return ['error' => 'Documentul Oblio nu a putut fi deschis.'];
+                }
                 // delete old
                 // Db::getInstance()->delete($this->_table_invoice, sprintf('`id_order`=%d', $order->id));
                 $this->updateNumbers($order->id, [
@@ -1098,6 +1211,10 @@ class Oblio extends Module
                     $options['docType'] . '_number' => 0,
                 ]);
             }
+        }
+
+        if (!$allowCreation) {
+            return ['error' => 'Nu exista un document Oblio pentru aceasta comanda.'];
         }
         
         $address  = new Address((int) $order->id_address_invoice);
@@ -1322,7 +1439,7 @@ class Oblio extends Module
                 $options['docType'] . '_series' => $result['data']['seriesName'],
                 $options['docType'] . '_number' => $result['data']['number'],
             ]);
-            return $result['data'];
+            return $this->invoiceResponse($result['data']);
         } catch (Exception $e) {
             return array(
                 'error' => $e->getMessage()
@@ -1330,6 +1447,17 @@ class Oblio extends Module
         }
     }
     
+    private function invoiceResponse($data)
+    {
+        if (isset($data['link']) && (!is_string($data['link'])
+            || !filter_var($data['link'], FILTER_VALIDATE_URL)
+            || !in_array(strtolower(parse_url($data['link'], PHP_URL_SCHEME)), ['http', 'https'], true))) {
+            return ['error' => 'Linkul documentului Oblio este invalid.'];
+        }
+
+        return $data;
+    }
+
     public function updateNumbers($id_order, $options = [])
     {
         $invoice = [];
@@ -1414,7 +1542,15 @@ class Oblio extends Module
     
     public function syncStock(&$error = '')
     {
-        global $argc, $argv;
+        $result = $this->runStockSync(0, false);
+        $error = $result['error'];
+
+        return $result['processed'];
+    }
+
+    private function runStockSync($offset, $singlePage)
+    {
+        $result = ['processed' => 0, 'nextOffset' => null, 'error' => ''];
         $cui         = Configuration::get('oblio_company_cui');
         $email       = Configuration::get('oblio_api_email');
         $secret      = Configuration::get('oblio_api_secret');
@@ -1424,10 +1560,12 @@ class Oblio extends Module
         $oblio_stock_adjusments = (int) Configuration::get('oblio_stock_adjusments');
         
         if (!$email || !$secret || !$cui) {
-            return 0;
+            if ($singlePage) {
+                $result['error'] = 'Configureaza contul Oblio inainte de sincronizare.';
+            }
+            return $result;
         }
         
-        $total = 0;
         try {
             require_once 'classes/Products.php';
             require_once 'classes/OblioApi.php';
@@ -1437,15 +1575,13 @@ class Oblio extends Module
             $api->setCif($cui);
             $ordersQty = [];
 
-            $offset = 0;
-            $limitPerPage = 250;
             $model = new Oblio_Products();
 
             if ($oblio_stock_adjusments === 1) {
                 $ordersQty = $model->getOrdersQty();
             }
             do {
-                if ($offset > 0) {
+                if (!$singlePage && $offset > 0) {
                     usleep(200000);
                 }
                 $products = $api->nomenclature('products', null, [
@@ -1453,32 +1589,31 @@ class Oblio extends Module
                     'management'  => $management,
                     'offset'      => $offset,
                 ]);
-                $index = 0;
+                if (!isset($products['data']) || !is_array($products['data'])
+                    || count($products['data']) > self::STOCK_PAGE_SIZE) {
+                    throw new Exception('Raspuns invalid de la Oblio la sincronizarea stocului.');
+                }
                 foreach ($products['data'] as $product) {
-                    $index++;
                     $post = $model->find($product);
                     $productType = $post ? $this->getProductAttribute($post->id, 'type') : null;
                     if (!$productType) {
                         $productType = $products_type ? $products_type : 'Marfa';
                     }
-                    if ($post && $productType !== $product['productType']) {
-                        continue;
-                    }
-                    if ($post) {
+                    if ($post && $productType === $product['productType']) {
                         $model->update($post->id, $product, $ordersQty);
-                    } else {
-                        // $model->insert($product);
                     }
-                    
+                    $result['processed']++;
                 }
-                $offset += $limitPerPage; // next page
-            } while ($index === $limitPerPage);
-            $total = $offset - $limitPerPage + $index;
+                $result['nextOffset'] = count($products['data']) === self::STOCK_PAGE_SIZE
+                    ? $offset + self::STOCK_PAGE_SIZE
+                    : null;
+                $offset = $result['nextOffset'];
+            } while (!$singlePage && $offset !== null);
         } catch (Exception $e) {
-            $error = $e->getMessage();
-            // $accessTokenHandler->clear();
+            $result['error'] = $e->getMessage();
+            $result['nextOffset'] = null;
         }
-        return $total;
+        return $result;
     }
     public function regerateReferenceIfNeeded()
     {
@@ -1496,7 +1631,8 @@ class Oblio extends Module
     
     public function displayErrorApi($message)
     {
-        echo sprintf('<div style="border:1px solid #800000;font-size:9pt;font-family:monospace;color:#800000;padding:1em;margin:8px;background:#eadddd">%s</div>', $message);
+        echo sprintf('<div style="border:1px solid #800000;font-size:9pt;font-family:monospace;color:#800000;padding:1em;margin:8px;background:#eadddd">%s</div>',
+            htmlspecialchars((string) $message, ENT_QUOTES, 'UTF-8'));
     }
     
     public function ajaxHandler($options)

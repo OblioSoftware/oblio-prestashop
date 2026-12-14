@@ -1,22 +1,22 @@
 <?php
-error_reporting(0);
-
-$siteBasePath = dirname(__FILE__) . '/../../';
-require_once $siteBasePath . 'config/config.inc.php';
-
-if ($argc > 1) {
-    $key = $argv[1];
-} else {
-    $key = Tools::getValue('key');
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit;
 }
 
-if ($key === Configuration::get('oblio_api_secret')) {
-    $oblio = Module::getInstanceByName('oblio');
-    
-    $total = $oblio->syncStock($error);
-    if ($error) {
-        echo $error;
-    } else {
-        echo sprintf('Au fors updatate %d produse', $total);
-    }
+require_once __DIR__ . '/../../config/config.inc.php';
+
+$oblio = Module::getInstanceByName('oblio');
+if (!$oblio) {
+    fwrite(STDERR, 'Modulul Oblio nu a putut fi incarcat.' . PHP_EOL);
+    exit(1);
 }
+
+$error = '';
+$total = $oblio->syncStock($error);
+if ($error !== '') {
+    fwrite(STDERR, $error . PHP_EOL);
+    exit(1);
+}
+
+echo sprintf('Au fost actualizate %d produse', $total) . PHP_EOL;

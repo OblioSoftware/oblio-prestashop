@@ -16,8 +16,22 @@ class AdminOblioInvoiceController extends ModuleAdminController
     public function displayAjax()
     {
         $id_order = (int) Tools::getValue('id_order');
-        if (!$id_order) {
-            die;
+        $order = new Order($id_order);
+        $deleteType = Tools::getValue('delete-doc');
+        $delete = in_array($deleteType, ['invoice', 'proforma'], true);
+        $view = !$delete && (bool) Tools::getValue('redirect');
+        if (!$id_order || !$this->module->canAccessInvoiceOrder($order, !$view)) {
+            $this->module->rejectAdminRequest(403, 'Acces interzis.');
+            return;
+        }
+        if (!$view && $_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->module->rejectAdminRequest(405, 'Operatiunea necesita POST.');
+            return;
+        }
+        $docType = $delete ? $deleteType : Tools::getValue('oblio_doc_type', 'invoice');
+        if (($deleteType !== false && !$delete) || !in_array($docType, ['invoice', 'proforma'], true)) {
+            $this->module->rejectAdminRequest(400, 'Tip de document invalid.');
+            return;
         }
         $options = [
             'useStock'              => (int) Tools::getValue('useStock'),
@@ -29,24 +43,20 @@ class AdminOblioInvoiceController extends ModuleAdminController
             'seles_agent'           => Tools::getValue('oblio_seles_agent', null),
             'mentions'              => Tools::getValue('oblio_mentions', null),
             'collect'               => Tools::getValue('collect', null),
-            'docType'               => Tools::getValue('oblio_doc_type', 'invoice'),
+            'docType'               => $docType,
         ];
-        $order = new Order($id_order);
-        switch (Tools::getValue('delete-doc')) {
-            case 'proforma':
-            case 'invoice':
-                $result = $this->module->deleteDoc($order, $options);
-                break;
-            default:
-                $result = $this->module->generateInvoice($order, $options);
-                if (Tools::getValue('redirect')) {
-                    if (isset($result['link'])) {
-                        Tools::redirect($result['link']);
-                    } else if ($result['error']) {
-                        $this->module->displayErrorApi($result['error']);
-                    }
-                    die;
+        if ($delete) {
+            $result = $this->module->deleteDoc($order, $options);
+        } else {
+            $result = $this->module->generateInvoice($order, $options, !$view);
+            if ($view) {
+                if (isset($result['link'])) {
+                    Tools::redirect($result['link']);
+                } elseif (!empty($result['error'])) {
+                    $this->module->displayErrorApi($result['error']);
                 }
+                return;
+            }
         }
         echo json_encode($result);
     }
